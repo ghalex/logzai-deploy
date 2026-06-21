@@ -3,7 +3,7 @@
 set -e
 
 # Configuration
-GITHUB_RAW_URL="https://raw.githubusercontent.com/ghalex/logzai/main"
+GITHUB_RAW_URL="https://raw.githubusercontent.com/ghalex/logzai-deploy/main"
 
 # Colors for output
 RED='\033[0;31m'
@@ -46,6 +46,11 @@ command_exists() {
 # Generate random string
 generate_secret() {
     openssl rand -base64 32 | tr -d "=+/" | cut -c1-32
+}
+
+# Generate Fernet encryption key (32 bytes base64-encoded)
+generate_fernet_key() {
+    openssl rand -base64 32
 }
 
 # Get server IP address
@@ -134,7 +139,7 @@ check_prerequisites() {
     fi
 
     # Check port availability
-    local ports=(80 443 8000 10000 4317 4318 6379)
+    local ports=(80 443 8000 10000 6379 5432)
     local ports_in_use=()
 
     for port in "${ports[@]}"; do
@@ -166,9 +171,10 @@ prompt_configuration() {
     echo "Press Enter to use the default value shown in [brackets]."
     echo ""
 
-    # PostgreSQL Database URL
-    read -p "PostgreSQL Database URL [postgresql://logzai:logzai@localhost:5432/logzai]: " PG_DATABASE_URL </dev/tty
-    PG_DATABASE_URL=${PG_DATABASE_URL:-"postgresql://logzai:logzai@localhost:5432/logzai"}
+    # Data Directory
+    echo ""
+    read -p "Data directory [./data]: " DATA_DIR </dev/tty
+    DATA_DIR=${DATA_DIR:-"./data"}
 
     # Storage Configuration
     echo ""
@@ -188,12 +194,10 @@ prompt_configuration() {
         read -sp "S3 Secret Key: " S3_SECRET_KEY </dev/tty
         echo ""
 
-        S3_PATH="s3://${S3_BUCKET}/orgs"
-        LOCAL_PATH=""
+        S3_PATH="s3://${S3_BUCKET}"
+        LOCAL_PATH="./data"
     else
-        # Local storage
-        read -p "Local storage path [./data/orgs]: " LOCAL_PATH </dev/tty
-        LOCAL_PATH=${LOCAL_PATH:-"./data/orgs"}
+        LOCAL_PATH="./data"
 
         S3_ENDPOINT=""
         S3_BUCKET=""
@@ -205,7 +209,9 @@ prompt_configuration() {
 
     # Generate secure secrets
     JWT_SECRET_KEY=$(generate_secret)
-    COLLECTOR_API_KEY=$(generate_secret)
+    ENCRYPTION_KEY=$(generate_fernet_key)
+    PG_PASSWORD=$(generate_secret)
+    PG_DATABASE_URL="postgresql://logzai:${PG_PASSWORD}@logzai-db:5432/logzai"
 
     print_success "Configuration collected"
 }
@@ -215,17 +221,32 @@ create_env_file() {
     print_info "Creating .env file..."
 
     cat > .env << EOF
-# AI Configuration (configure in app settings)
-AZURE_OPENAI_ENDPOINT=""
-OPENAI_API_KEY=""
-OPENAI_API_TYPE="openai"
-
 # General Configuration
 JWT_SECRET_KEY=${JWT_SECRET_KEY}
+ENCRYPTION_KEY=${ENCRYPTION_KEY}
 PG_DATABASE_URL="${PG_DATABASE_URL}"
+
+# PostgreSQL Container
+POSTGRES_DB=logzai
+POSTGRES_USER=logzai
+POSTGRES_PASSWORD=${PG_PASSWORD}
+
+# Redis
+REDIS_URL=redis://logzai-redis:6379/0
+
+# Celery
+CELERY_BROKER_URL=redis://logzai-redis:6379/0
+CELERY_RESULT_BACKEND=redis://logzai-redis:6379/1
+CELERY_LOG_LEVEL=info
+CELERY_CONCURRENCY=2
+CELERY_QUEUES=default,logs,ai
+CELERY_WORKER_NAME=logzai-worker
+
+# Data Directory
+DATA_DIR=${DATA_DIR}
+
+# Storage
 LOCAL_PATH="${LOCAL_PATH}"
-COLLECTOR_API_KEY=${COLLECTOR_API_KEY}
-DEMO_ORGANIZATION_ID=1
 USE_S3=${USE_S3}
 
 # S3 Configuration
@@ -242,11 +263,11 @@ EOF
 
 # Create necessary directories
 create_directories() {
-    if [ "$USE_S3" = "False" ] && [ -n "$LOCAL_PATH" ]; then
-        print_info "Creating local storage directory..."
-        mkdir -p "$LOCAL_PATH"
-        print_success "Local storage directory created: $LOCAL_PATH"
-    fi
+    print_info "Creating data directories..."
+    mkdir -p "${DATA_DIR}/logs"
+    mkdir -p "${DATA_DIR}/db"
+    mkdir -p "${DATA_DIR}/redis"
+    print_success "Data directories created: ${DATA_DIR}/{logs,db,redis}"
 }
 
 # Download required configuration files
@@ -261,19 +282,6 @@ download_config_files() {
             print_success "docker-compose.yml downloaded"
         else
             print_error "Failed to download docker-compose.yml"
-            print_info "Please ensure you have internet access or run the installer from the cloned repository"
-            exit 1
-        fi
-    fi
-
-    # Download collector-config.yaml
-    if [ -f "collector-config.yaml" ]; then
-        print_info "collector-config.yaml already exists, skipping download"
-    else
-        if curl -fsSL "${GITHUB_RAW_URL}/collector-config.yaml" -o collector-config.yaml; then
-            print_success "collector-config.yaml downloaded"
-        else
-            print_error "Failed to download collector-config.yaml"
             print_info "Please ensure you have internet access or run the installer from the cloned repository"
             exit 1
         fi
@@ -308,7 +316,7 @@ download_scripts() {
     mkdir -p scripts
 
     # List of scripts to download
-    local scripts=("add-https.sh" "restart.sh" "update.sh")
+    local scripts=("add-https.sh" "restart.sh" "update.sh" "status.sh")
 
     for script in "${scripts[@]}"; do
         if [ -f "scripts/$script" ]; then
@@ -334,13 +342,12 @@ pull_images() {
     docker pull ghalex/logzai-frontend:latest 2>&1 | grep -v "Pulling" || true
     docker pull ghalex/logzai-api:latest 2>&1 | grep -v "Pulling" || true
     docker pull ghalex/logzai-ingestor:latest 2>&1 | grep -v "Pulling" || true
-    # docker pull ghalex/logzai-mcp:latest 2>&1 | grep -v "Pulling" || true
-    # docker pull ghalex/logzai-worker:latest 2>&1 | grep -v "Pulling" || true
+    docker pull ghalex/logzai-worker:latest 2>&1 | grep -v "Pulling" || true
+    docker pull ghalex/logzai-beat:latest 2>&1 | grep -v "Pulling" || true
 
     print_info "Pulling third-party images..."
     docker pull redis:8.2.3-alpine 2>&1 | grep -v "Pulling" || true
-    # docker pull mher/flower:2.0 2>&1 | grep -v "Pulling" || true
-    docker pull otel/opentelemetry-collector-contrib:latest 2>&1 | grep -v "Pulling" || true
+    docker pull postgres:16-alpine 2>&1 | grep -v "Pulling" || true
     docker pull nginx:alpine 2>&1 | grep -v "Pulling" || true
 
     print_success "All images ready"
@@ -377,6 +384,7 @@ wait_for_services() {
     local redis_reported=false
     local frontend_reported=false
     local gateway_reported=false
+    local postgres_reported=false
 
     echo ""
 
@@ -386,10 +394,10 @@ wait_for_services() {
         local redis_healthy=false
         local frontend_healthy=false
         local gateway_healthy=false
+        local postgres_healthy=false
 
         # Check if containers are running
         if docker ps | grep -q "logzai-api.*Up"; then
-            # Try to ping API health endpoint
             if curl -sf http://localhost:8000/healthz >/dev/null 2>&1 || \
                curl -sf http://localhost:8000 >/dev/null 2>&1; then
                 api_healthy=true
@@ -401,7 +409,6 @@ wait_for_services() {
         fi
 
         if docker ps | grep -q "logzai-ingestor.*Up"; then
-            # Try ingestor health endpoint
             if curl -sf http://localhost:10000/healthz >/dev/null 2>&1 || \
                curl -sf http://localhost:10000 >/dev/null 2>&1; then
                 ingestor_healthy=true
@@ -413,7 +420,6 @@ wait_for_services() {
         fi
 
         if docker ps | grep -q "logzai-redis.*Up"; then
-            # Try redis ping
             if docker exec logzai-redis redis-cli ping >/dev/null 2>&1; then
                 redis_healthy=true
                 if [ "$redis_reported" = false ]; then
@@ -424,7 +430,6 @@ wait_for_services() {
         fi
 
         if docker ps | grep -q "logzai-frontend.*Up"; then
-            # Try frontend health endpoint on port 4000
             if curl -sf http://localhost:4000/healthz >/dev/null 2>&1; then
                 frontend_healthy=true
                 if [ "$frontend_reported" = false ]; then
@@ -435,7 +440,6 @@ wait_for_services() {
         fi
 
         if docker ps | grep -q "logzai-gateway.*Up"; then
-            # Try gateway health endpoint on port 80
             if curl -sf http://localhost:80/healthz >/dev/null 2>&1 || \
                curl -sf http://localhost/healthz >/dev/null 2>&1; then
                 gateway_healthy=true
@@ -446,7 +450,17 @@ wait_for_services() {
             fi
         fi
 
-        if [ "$api_healthy" = true ] && [ "$ingestor_healthy" = true ] && [ "$redis_healthy" = true ] && [ "$frontend_healthy" = true ] && [ "$gateway_healthy" = true ]; then
+        if docker ps | grep -q "logzai-db.*Up"; then
+            if docker exec logzai-db pg_isready -U logzai >/dev/null 2>&1; then
+                postgres_healthy=true
+                if [ "$postgres_reported" = false ]; then
+                    print_success "PostgreSQL is healthy"
+                    postgres_reported=true
+                fi
+            fi
+        fi
+
+        if [ "$api_healthy" = true ] && [ "$ingestor_healthy" = true ] && [ "$redis_healthy" = true ] && [ "$frontend_healthy" = true ] && [ "$gateway_healthy" = true ] && [ "$postgres_healthy" = true ]; then
             ready=true
             break
         fi
@@ -474,23 +488,21 @@ print_success_message() {
     echo ""
     echo -e "${GREEN}╔════════════════════════════════════════════════════════╗${NC}"
     echo -e "${GREEN}║                                                        ║${NC}"
-    echo -e "${GREEN}║  🎉 LogzAI has been successfully installed!           ║${NC}"
+    echo -e "${GREEN}║  LogzAI has been successfully installed!               ║${NC}"
     echo -e "${GREEN}║                                                        ║${NC}"
     echo -e "${GREEN}╚════════════════════════════════════════════════════════╝${NC}"
     echo ""
     print_info "Service URLs (Local):"
     echo "  • Frontend:          http://localhost"
-    echo "  • API Server:        http://localhost:8000"
-    echo "  • Ingestor:          http://localhost:10000"
-    echo "  • OTLP Collector:    http://localhost:4318 (HTTP) / 4317 (gRPC)"
+    echo "  • API:               http://localhost/api"
+    echo "  • Ingestor:          http://localhost/ingest"
 
     if [ -n "$server_ip" ]; then
         echo ""
         print_info "Service URLs (Remote Access):"
         echo "  • Frontend:          http://${server_ip}"
-        echo "  • API Server:        http://${server_ip}:8000"
-        echo "  • Ingestor:          http://${server_ip}:10000"
-        echo "  • OTLP Collector:    http://${server_ip}:4318 (HTTP) / ${server_ip}:4317 (gRPC)"
+        echo "  • API:               http://${server_ip}/api"
+        echo "  • Ingestor:          http://${server_ip}/ingest"
     fi
     echo ""
     print_info "Common Commands:"
@@ -499,6 +511,7 @@ print_success_message() {
     echo "  • Stop services:     docker compose -f docker-compose.yml down"
     echo "  • Restart services:  docker compose -f docker-compose.yml restart"
     echo "  • View status:       docker compose -f docker-compose.yml ps"
+    echo "  • LogzAI status:     bash scripts/status.sh"
     echo ""
     print_info "HTTPS Setup:"
     echo "  • If you have a domain, enable HTTPS with:"

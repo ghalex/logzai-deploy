@@ -63,6 +63,12 @@ get_service_info() {
         ingestor)
             echo "ghalex/logzai-ingestor:latest|logzai-ingestor|logzai-ingestor"
             ;;
+        worker)
+            echo "ghalex/logzai-worker:latest|logzai-worker|logzai-worker"
+            ;;
+        beat)
+            echo "ghalex/logzai-beat:latest|logzai-beat|logzai-beat"
+            ;;
         *)
             echo ""
             ;;
@@ -77,6 +83,8 @@ show_usage() {
     echo "  frontend   - Update LogzAI Frontend"
     echo "  api        - Update LogzAI API"
     echo "  ingestor   - Update LogzAI Ingestor"
+    echo "  worker     - Update LogzAI Worker"
+    echo "  beat       - Update LogzAI Beat"
     echo "  all        - Update all services"
     echo ""
     echo "Examples:"
@@ -84,8 +92,8 @@ show_usage() {
     echo "  $0 all"
     echo ""
     echo "Or use with curl:"
-    echo "  curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s frontend"
-    echo "  curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s all"
+    echo "  curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s frontend"
+    echo "  curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s all"
     echo ""
 }
 
@@ -132,33 +140,7 @@ update_service() {
     # Get compose command
     local COMPOSE_CMD=$(get_compose_cmd)
 
-    # Get current image ID before pulling
-    local old_image_id=$(docker images -q "$image" 2>/dev/null)
-
-    # Pull latest image (always pull to bypass cache)
-    print_info "Pulling latest image: $image"
-    if docker pull "$image" 2>&1 | grep -q "Image is up to date\|Downloaded newer image"; then
-        print_success "Image pulled successfully"
-    else
-        print_error "Failed to pull image"
-        exit 1
-    fi
-
-    # Get new image ID after pulling
-    local new_image_id=$(docker images -q "$image" 2>/dev/null)
-
-    echo ""
-
-    # Check if image actually changed
-    if [ "$old_image_id" = "$new_image_id" ] && [ -n "$old_image_id" ]; then
-        print_info "Image is already up to date (no new version available)"
-    else
-        print_success "New image version detected"
-    fi
-
-    echo ""
-
-    # Stop and remove the container
+    # Stop and remove the container first so we can safely remove the image
     print_info "Stopping and removing old container..."
     if $COMPOSE_CMD stop "$compose_service" 2>/dev/null; then
         print_success "Container stopped"
@@ -174,15 +156,24 @@ update_service() {
 
     echo ""
 
-    # Remove old image if it was replaced
-    if [ "$old_image_id" != "$new_image_id" ] && [ -n "$old_image_id" ] && [ -n "$new_image_id" ]; then
-        print_info "Removing old image..."
-        docker rmi "$old_image_id" 2>/dev/null || print_warning "Could not remove old image (may be in use)"
+    # Remove local image to force a fresh pull (bypasses digest cache)
+    print_info "Removing local image to force fresh download..."
+    docker rmi "$image" 2>/dev/null && print_success "Local image removed" || print_warning "No local image to remove"
+
+    echo ""
+
+    # Pull fresh image from Docker Hub
+    print_info "Pulling latest image: $image"
+    if docker pull "$image"; then
+        print_success "Image pulled successfully"
+    else
+        print_error "Failed to pull image"
+        exit 1
     fi
 
     echo ""
 
-    # Start the service with new image (force recreate to ensure new image is used)
+    # Start the service with new image
     print_info "Starting service with updated image..."
     if $COMPOSE_CMD up -d --force-recreate "$compose_service"; then
         print_success "Service started successfully"
@@ -214,7 +205,7 @@ update_service() {
 
 # Update all services
 update_all_services() {
-    local services=("frontend" "api" "ingestor")
+    local services=("frontend" "api" "ingestor" "worker" "beat")
 
     for service in "${services[@]}"; do
         echo ""
