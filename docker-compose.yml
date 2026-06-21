@@ -16,7 +16,7 @@ services:
 
   # Frontend React application
   logzai-frontend:
-    image: ghalex/logzai-frontend
+    image: ghalex/logzai-frontend:0.5.0
     container_name: logzai-frontend
     environment:
       NODE_ENV: production
@@ -42,7 +42,7 @@ services:
 
   # Backend API
   logzai-api:
-    image: ghalex/logzai-api:latest
+    image: ghalex/logzai-api:0.5.0
     container_name: logzai-api
     env_file:
       - .env
@@ -61,7 +61,7 @@ services:
 
   # Ingestor service for processing incoming logs
   logzai-ingestor:
-    image: ghalex/logzai-ingestor:latest
+    image: ghalex/logzai-ingestor:0.5.0
     container_name: logzai-ingestor
     ports:
       - "10000:10000"
@@ -82,7 +82,7 @@ services:
 
   # Celery worker for background tasks
   logzai-worker:
-    image: ghalex/logzai-worker:latest
+    image: ghalex/logzai-worker:0.5.0
     container_name: logzai-worker
     env_file:
       - .env
@@ -95,7 +95,7 @@ services:
 
   # Celery beat scheduler
   logzai-beat:
-    image: ghalex/logzai-beat:latest
+    image: ghalex/logzai-beat:0.5.0
     container_name: logzai-beat
     env_file:
       - .env
