@@ -7,13 +7,13 @@ A powerful log analytics platform built with FastAPI and AI-powered chat capabil
 Get LogzAI up and running in minutes with our one-line installer:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/install.sh | bash
 ```
 
 Or clone and run locally:
 
 ```bash
-git clone https://github.com/ghalex/logzai.git
+git clone https://github.com/ghalex/logzai-deploy.git
 cd logzai
 ./scripts/install.sh
 ```
@@ -58,14 +58,14 @@ Update services with a one-line command:
 
 ```bash
 # Update specific service
-curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s frontend
-curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s api
-curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s ingestor
-curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s worker
-curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s beat
+curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s frontend
+curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s api
+curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s ingestor
+curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s worker
+curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s beat
 
 # Update all services
-curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s all
+curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s all
 ```
 
 Or run locally:

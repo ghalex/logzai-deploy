@@ -92,8 +92,8 @@ show_usage() {
     echo "  $0 all"
     echo ""
     echo "Or use with curl:"
-    echo "  curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s frontend"
-    echo "  curl -sSL https://raw.githubusercontent.com/ghalex/logzai/main/scripts/update.sh | bash -s all"
+    echo "  curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s frontend"
+    echo "  curl -sSL https://raw.githubusercontent.com/ghalex/logzai-deploy/main/scripts/update.sh | bash -s all"
     echo ""
 }
 
